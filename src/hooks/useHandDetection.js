@@ -1,152 +1,137 @@
-import { useEffect, useRef, useState, useCallback } from 'react'
+import { useEffect, useRef, useState } from 'react'
+import { FilesetResolver, HandLandmarker } from '@mediapipe/tasks-vision'
 import { countFingers } from '../utils/fingerCounter'
 import { drawHand, clearCanvas } from '../utils/drawingUtils'
 
+// Must match the pinned @mediapipe/tasks-vision version in package.json
+const WASM_URL = 'https://cdn.jsdelivr.net/npm/@mediapipe/tasks-vision@1.4.0/wasm'
+const MODEL_URL = 'https://storage.googleapis.com/mediapipe-models/hand_landmarker/hand_landmarker/float16/1/hand_landmarker.task'
+
 /**
- * Hook that manages hand detection using MediaPipe Hands
- * @param {Object} videoRef - React ref to video element
- * @returns {Object} { fingerCount, isModelLoaded, landmarks, handedness }
+ * Hand detection with MediaPipe HandLandmarker.
+ * @param {Object} videoRef - ref to a react-webcam instance
+ * @param {number} maxHands - 1 or 2
+ * @param {number} fpsLimit - max detections per second, 0 = unlimited
+ * @param {'GPU'|'CPU'} device - where the model runs
  */
-export function useHandDetection(videoRef) {
+export function useHandDetection(videoRef, maxHands = 1, fpsLimit = 0, device = 'GPU') {
   const [fingerCount, setFingerCount] = useState(null)
   const [isModelLoaded, setIsModelLoaded] = useState(false)
-  const [isProcessing, setIsProcessing] = useState(false)
-  const [landmarks, setLandmarks] = useState(null)
-  const [handedness, setHandedness] = useState(null)
+  const [activeDevice, setActiveDevice] = useState(null)
+  const [perf, setPerf] = useState({ fps: 0, msPerFrame: 0 })
   const overlayRef = useRef(null)
-  const handsRef = useRef(null)
-  const animationFrameRef = useRef(null)
-  const processingRef = useRef(false)
+  const landmarkerRef = useRef(null)
+  const countThrottleRef = useRef(false)
+  const perfRef = useRef([]) // [{ t, ms }] for recent detections
+  const lastRunRef = useRef(0)
+  const settingsRef = useRef({ maxHands, fpsLimit })
+  settingsRef.current = { maxHands, fpsLimit }
 
-  // Load MediaPipe Hands
+  // (Re)create the model whenever the device changes
   useEffect(() => {
-    let mounted = true
+    let cancelled = false
+    setIsModelLoaded(false)
 
-    async function loadModel() {
+    async function load() {
+      const files = await FilesetResolver.forVisionTasks(WASM_URL)
+      const create = (delegate) => HandLandmarker.createFromOptions(files, {
+        baseOptions: { modelAssetPath: MODEL_URL, delegate },
+        runningMode: 'VIDEO',
+        numHands: settingsRef.current.maxHands,
+      })
+      let landmarker, used = device
       try {
-        const Hands = (await import('@mediapipe/hands')).Hands
-        const hands = new Hands({
-          locateFile: (file) => {
-            return `https://cdn.jsdelivr.net/npm/@mediapipe/hands/${file}`
-          }
-        })
-
-        hands.setOptions({
-          maxNumHands: 1,
-          modelComplexity: 1,
-          minDetectionConfidence: 0.5,
-          minTrackingConfidence: 0.5
-        })
-
-        hands.onResults((results) => {
-          if (!mounted) return
-
-          const canvas = overlayRef.current
-          if (!canvas) return
-
-          const ctx = canvas.getContext('2d')
-
-          if (results.multiHandLandmarks && results.multiHandLandmarks.length > 0) {
-            const handLandmarks = results.multiHandLandmarks[0]
-            const handLabel = results.multiHandedness?.[0]?.label || 'Right'
-
-            setLandmarks(handLandmarks)
-            setHandedness(handLabel)
-
-            // Draw landmarks on canvas
-            drawHand(ctx, handLandmarks, canvas.width, canvas.height)
-
-            // Process landmarks for finger count (throttled)
-            if (!processingRef.current) {
-              processingRef.current = true
-              const count = countFingers(handLandmarks, handLabel)
-              setFingerCount(count)
-
-              setTimeout(() => {
-                processingRef.current = false
-              }, 100)
-            }
-          } else {
-            // No hand detected
-            setLandmarks(null)
-            setHandedness(null)
-            setFingerCount(null)
-            clearCanvas(ctx, canvas.width, canvas.height)
-          }
-        })
-
-        handsRef.current = hands
-        if (mounted) {
-          setIsModelLoaded(true)
-        }
+        landmarker = await create(device)
       } catch (err) {
-        console.error('Failed to load MediaPipe Hands:', err)
+        if (device !== 'GPU') throw err
+        console.warn('GPU unavailable, falling back to CPU:', err)
+        landmarker = await create('CPU')
+        used = 'CPU'
       }
+      if (cancelled) return landmarker.close()
+      landmarkerRef.current = landmarker
+      setActiveDevice(used)
+      setIsModelLoaded(true)
     }
 
-    loadModel()
+    load().catch((err) => console.error('Failed to load hand model:', err))
 
     return () => {
-      mounted = false
-      if (animationFrameRef.current) {
-        cancelAnimationFrame(animationFrameRef.current)
-      }
-      if (handsRef.current) {
-        handsRef.current.close()
-        handsRef.current = null
-      }
+      cancelled = true
+      landmarkerRef.current?.close()
+      landmarkerRef.current = null
     }
+  }, [device])
+
+  useEffect(() => {
+    landmarkerRef.current?.setOptions({ numHands: maxHands })
+  }, [maxHands, isModelLoaded])
+
+  // Rolling 1 s window, published 4x a second so the numbers move without flickering
+  useEffect(() => {
+    const id = setInterval(() => {
+      const cutoff = performance.now() - 1000
+      const recent = (perfRef.current = perfRef.current.filter((p) => p.t > cutoff))
+      const busy = recent.reduce((sum, p) => sum + p.ms, 0)
+      setPerf({ fps: recent.length, msPerFrame: recent.length ? busy / recent.length : 0 })
+    }, 250)
+    return () => clearInterval(id)
   }, [])
 
-  // Process video frames
-  const processFrame = useCallback(async () => {
-    const video = videoRef?.current?.video
-    const hands = handsRef.current
-    const canvas = overlayRef.current
-
-    if (!video || !hands || !canvas) {
-      animationFrameRef.current = requestAnimationFrame(processFrame)
-      return
-    }
-
-    // Ensure canvas matches video dimensions
-    if (canvas.width !== video.videoWidth || canvas.height !== video.videoHeight) {
-      canvas.width = video.videoWidth
-      canvas.height = video.videoHeight
-    }
-
-    if (video.readyState >= 2) {
-      try {
-        await hands.send({ image: video })
-      } catch (err) {
-        // Ignore processing errors - likely just frame rate throttling
-      }
-    }
-
-    animationFrameRef.current = requestAnimationFrame(processFrame)
-  }, [videoRef])
-
-  // Start/stop processing based on model load state
+  // Frame loop
   useEffect(() => {
-    if (isModelLoaded && videoRef?.current) {
-      animationFrameRef.current = requestAnimationFrame(processFrame)
-    }
+    if (!isModelLoaded) return
+    let raf
 
-    return () => {
-      if (animationFrameRef.current) {
-        cancelAnimationFrame(animationFrameRef.current)
-        animationFrameRef.current = null
+    function tick() {
+      raf = requestAnimationFrame(tick)
+      const video = videoRef.current?.video
+      const landmarker = landmarkerRef.current
+      const canvas = overlayRef.current
+      if (!video || !landmarker || !canvas || video.readyState < 2) return
+
+      const now = performance.now()
+      const { fpsLimit } = settingsRef.current
+      // 5 ms slack so display-refresh jitter doesn't drop e.g. 30 fps to 20
+      if (fpsLimit && now - lastRunRef.current < 1000 / fpsLimit - 5) return
+      lastRunRef.current = now
+
+      if (canvas.width !== video.videoWidth || canvas.height !== video.videoHeight) {
+        canvas.width = video.videoWidth
+        canvas.height = video.videoHeight
+      }
+
+      let result
+      try {
+        result = landmarker.detectForVideo(video, now)
+      } catch {
+        return
+      }
+      perfRef.current.push({ t: now, ms: performance.now() - now })
+
+      const ctx = canvas.getContext('2d')
+      clearCanvas(ctx, canvas.width, canvas.height)
+      const found = result.landmarks
+      if (!found.length) {
+        setFingerCount(null)
+        return
+      }
+      found.forEach((h) => drawHand(ctx, h, canvas.width, canvas.height))
+
+      if (!countThrottleRef.current) {
+        countThrottleRef.current = true
+        // countFingers was written for the old API's labels, which are swapped for an unmirrored camera
+        const labels = found.map((_, i) => (result.handedness[i]?.[0]?.categoryName === 'Left' ? 'Right' : 'Left'))
+        setFingerCount(found.reduce((sum, h, i) => sum + countFingers(h, labels[i]), 0))
+        setTimeout(() => { countThrottleRef.current = false }, 100)
       }
     }
-  }, [isModelLoaded, videoRef, processFrame])
 
-  return {
-    fingerCount,
-    isModelLoaded,
-    landmarks,
-    handedness,
-    overlayRef
-  }
+    raf = requestAnimationFrame(tick)
+    return () => cancelAnimationFrame(raf)
+  }, [isModelLoaded, videoRef])
+
+  return { fingerCount, isModelLoaded, activeDevice, perf, overlayRef }
 }
 
 export default useHandDetection

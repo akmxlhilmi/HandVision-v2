@@ -13,8 +13,8 @@ const HAND_CONNECTIONS = [
 
 const LANDMARK_RADIUS = 5
 const CONNECTION_WIDTH = 2
-const LANDMARK_COLOR = '#00ff88'
-const CONNECTION_COLOR = 'rgba(0, 255, 136, 0.6)'
+const LANDMARK_COLOR = '#fbbf24'
+const CONNECTION_COLOR = 'rgba(255, 255, 255, 0.5)'
 
 /**
  * Draw hand landmarks and connections on a canvas
@@ -25,8 +25,6 @@ const CONNECTION_COLOR = 'rgba(0, 255, 136, 0.6)'
  */
 export function drawHand(ctx, landmarks, width, height) {
   if (!ctx || !landmarks || landmarks.length < 21) return
-
-  ctx.clearRect(0, 0, width, height)
 
   // Draw connections (lines between landmarks)
   ctx.strokeStyle = CONNECTION_COLOR
