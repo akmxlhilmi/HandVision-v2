@@ -4,29 +4,31 @@
 
 ```
 handvision-v2/
-├── package.json                 # npm dependencies and scripts
-├── vite.config.js              # Vite build configuration
-├── tailwind.config.js          # Tailwind CSS configuration
-├── postcss.config.js           # PostCSS plugins for Tailwind
-├── index.html                  # HTML entry point
-├── .gitignore                  # Git ignore rules
-├── README.md                   # Full project documentation
+├── package.json               # npm dependencies and scripts
+├── vite.config.js             # Vite build configuration (port 3000, auto-open)
+├── tailwind.config.js         # Tailwind CSS configuration
+├── postcss.config.js          # PostCSS plugins for Tailwind
+├── index.html                 # HTML entry point
+├── start.bat                  # Windows one-click launcher
+├── .gitignore                 # Git ignore rules
+├── README.md                  # Full project documentation
 │
 └── src/
-    ├── main.jsx                # React app entry point
-    ├── App.jsx                 # Main application component
-    ├── index.css               # Global styles with Tailwind
+    ├── main.jsx               # React app entry point
+    ├── App.jsx                # Main application component
+    ├── index.css              # Global styles with Tailwind
     │
     ├── components/
-    │   ├── Camera.jsx          # Webcam feed component with overlay
-    │   └── FingerDisplay.jsx   # Finger count display component
+    │   ├── Camera.jsx         # Webcam feed component with overlay
+    │   ├── FingerDisplay.jsx  # Finger count display component
+    │   └── Usage.jsx          # CPU / RAM / GPU usage panel
     │
     ├── hooks/
     │   └── useHandDetection.js # Hand detection hook with MediaPipe
     │
     └── utils/
-        ├── fingerCounter.js    # Finger counting algorithm
-        └── drawingUtils.js     # Canvas drawing utilities
+        ├── fingerCounter.js   # Finger counting algorithm
+        └── drawingUtils.js    # Canvas drawing utilities
 ```
 
 ## Quick Start
@@ -41,7 +43,9 @@ npm install
 ```bash
 npm run dev
 ```
-The app will open at `http://localhost:3000`
+The app opens at `http://localhost:3000`
+
+On Windows, `start.bat` does all of the above: it installs Node.js (via winget) if missing, runs `npm install` when `node_modules` is absent, then starts the dev server.
 
 ### 3. Build for Production
 ```bash
@@ -55,7 +59,7 @@ Output goes to `dist/` folder
 
 | File | Purpose |
 |------|---------|
-| `package.json` | Dependencies: React, react-webcam, @mediapipe/hands, Vite, Tailwind |
+| `package.json` | Dependencies: React, react-webcam, @mediapipe/tasks-vision, Vite, Tailwind |
 | `vite.config.js` | Vite build config with React plugin and dev server settings |
 | `tailwind.config.js` | Tailwind CSS theme customization |
 | `postcss.config.js` | PostCSS pipeline for Tailwind processing |
@@ -66,26 +70,29 @@ Output goes to `dist/` folder
 |------|---------|-------------|
 | `index.html` | HTML shell with div#root for React mounting | N/A |
 | `src/main.jsx` | React app bootstrap, mounts App to DOM | N/A |
-| `src/App.jsx` | Main component, manages state, layout | `App` component |
+| `src/App.jsx` | Main component, holds settings state (hand count, device, frame limit), layout | `App` component |
 | `src/index.css` | Global styles, Tailwind directives, body background | N/A |
 
 ### Components
 
 | File | Purpose | Props | State |
 |------|---------|-------|-------|
-| `src/components/Camera.jsx` | Webcam feed with hand landmark overlay | `onFingerCount`, `onCameraStart`, `onCameraError` | `cameraReady`, `loadError` |
-| `src/components/FingerDisplay.jsx` | Large visual display of finger count | `fingerCount` | None (pure display) |
+| `src/components/Camera.jsx` | Webcam feed with hand landmark overlay | `onFingerCount`, `onCameraStart`, `onCameraError`, `onPerf`, `maxHands`, `fpsLimit`, `device` | `cameraReady`, `loadError` |
+| `src/components/FingerDisplay.jsx` | Large visual display of finger count | `fingerCount`, `maxHands` | None (pure display) |
+| `src/components/Usage.jsx` | CPU load, JS heap and GPU name | `perf` | GPU name, JS heap size |
 
 ### Hooks
 
 | File | Purpose | Returns |
 |------|---------|---------|
-| `src/hooks/useHandDetection.js` | MediaPipe Hands integration, frame processing | `{ fingerCount, isModelLoaded, landmarks, handedness, overlayRef }` |
+| `src/hooks/useHandDetection.js` | Loads the MediaPipe HandLandmarker model, runs detection per frame | `{ fingerCount, isModelLoaded, activeDevice, perf, overlayRef }` |
+
+Arguments: `useHandDetection(videoRef, maxHands = 1, fpsLimit = 0, device = 'GPU')`
 
 ### Utilities
 
 | File | Purpose | Key Functions |
-|------|---------|---|
+|------|---------|---------------|
 | `src/utils/fingerCounter.js` | Finger counting algorithm | `countFingers(landmarks, handedness)`, `getHandOrientation(landmarks)` |
 | `src/utils/drawingUtils.js` | Canvas rendering | `drawHand(ctx, landmarks, width, height)`, `clearCanvas(ctx, width, height)` |
 
@@ -93,62 +100,66 @@ Output goes to `dist/` folder
 
 ```json
 {
-  "@mediapipe/hands": "^0.4.1646424915",  // Hand detection model
-  "react": "^18.2.0",                     // UI framework
-  "react-dom": "^18.2.0",                 // React rendering
-  "react-webcam": "^7.1.1",               // Webcam access wrapper
-  "vite": "^4.4.5",                       // Build tool
-  "@vitejs/plugin-react": "^4.0.3",       // Vite React support
-  "tailwindcss": "^3.3.3",                // CSS utility framework
-  "postcss": "^8.4.27",                   // CSS transformation
-  "autoprefixer": "^10.4.14"              // Browser prefixing
+  "@mediapipe/tasks-vision": "1.4.0",  // HandLandmarker model API and WASM loader
+  "react": "^18.2.0",                   // UI framework
+  "react-dom": "^18.2.0",               // React rendering
+  "react-webcam": "^7.1.1",             // Webcam access wrapper
+  "vite": "^4.4.5",                     // Build tool
+  "@vitejs/plugin-react": "^4.0.3",     // Vite React support
+  "tailwindcss": "^3.3.3",              // CSS utility framework
+  "postcss": "^8.4.27",                 // CSS transformation
+  "autoprefixer": "^10.2.14"            // Browser prefixing
 }
 ```
+
+The WASM runtime and the model file are loaded at runtime from CDNs:
+
+- WASM: `https://cdn.jsdelivr.net/npm/@mediapipe/tasks-vision@1.4.0/wasm`
+- Model: `https://storage.googleapis.com/mediapipe-models/hand_landmarker/hand_landmarker/float16/1/hand_landmarker.task`
 
 ## How It Works
 
 ### Data Flow
 
 ```
-Camera (Webcam) 
+Camera (Webcam)
   ↓
 useHandDetection Hook
-  ├→ Loads MediaPipe Hands model
-  ├→ Processes video frames at ~30fps
-  └→ Extracts 21 hand landmarks
+  ├→ Loads MediaPipe HandLandmarker model
+  ├→ Processes video frames (per animation frame, or capped by fpsLimit)
+  └→ Extracts 21 hand landmarks per hand
       ↓
   fingerCounter.countFingers()
       ├→ Analyzes each finger position
-      ├→ Compares to hand structure
-      └→ Returns count (0-5)
+      └→ Returns count (0-5) per hand, summed across hands
           ↓
-  FingerDisplay Component
-      └→ Renders large number + emoji
+  App (fingerCount state)
+      ├→ FingerDisplay Component  → renders large number + finger bars
+      └→ Usage Component          → renders CPU load from perf
 ```
 
 ### Hand Detection Algorithm
 
-1. **Model**: MediaPipe Hands detects hand and generates 21 3D landmarks
+1. **Model**: MediaPipe HandLandmarker detects hands and generates 21 3D landmarks each
 2. **Normalization**: Coordinates normalized to 0-1 range (width/height)
 3. **Finger Analysis**: Each finger analyzed independently
    - **Thumb**: Checked for outward extension (handedness-aware)
    - **Fingers**: TIP must be higher than PIP, PIP near MCP
-4. **Count**: Total of extended fingers = finger count
+4. **Count**: Total of extended fingers across all detected hands
 
 ### MediaPipe Model Details
 
-- **Download Size**: ~10MB (cached by browser after first load)
-- **Processing**: Real-time on CPU (GPU optional)
-- **Confidence**: 50% detection + 50% tracking threshold
-- **Max Hands**: Set to 1 (single hand focus)
-- **Model Complexity**: 1 (balanced speed/accuracy)
+- **Running mode**: `VIDEO`
+- **Delegate**: GPU or CPU, chosen in the UI; falls back to CPU if GPU is unavailable
+- **Number of hands**: 1 or 2, chosen in the UI
+- **Frame limit**: unlimited (default), or 15 / 30 / 60 detections per second
 
 ## Performance Notes
 
-- Runs at ~30fps on modern browsers
-- ~100ms throttle on finger count updates to prevent jitter
+- Detection runs once per animation frame unless a frame limit is set
+- Finger count updates are throttled to at most 10 times per second
+- Usage figures are averaged over a rolling 1 second window, refreshed 4 times per second
 - Canvas overlay synchronized with webcam feed
-- Memory usage: ~50-100MB (model + buffers)
 
 ## Browser Support
 
@@ -160,11 +171,7 @@ useHandDetection Hook
   - Canvas 2D
   - ES6+ JavaScript
 
-## Offline Usage
-
-1. **First load**: Requires internet to download MediaPipe model
-2. **Subsequent loads**: Uses browser cache (IndexedDB or HTTP cache)
-3. **After cached**: Fully offline, no cloud calls
+Camera access requires `localhost` or HTTPS.
 
 ## Troubleshooting
 
@@ -195,21 +202,19 @@ useHandDetection Hook
 
 ## Customization Options
 
-In `src/hooks/useHandDetection.js`, adjust:
+In `src/hooks/useHandDetection.js`, the model options are set when the landmarker is created:
+
 ```javascript
-hands.setOptions({
-  maxNumHands: 1,              // Can increase to 2 for both hands
-  modelComplexity: 1,          // 0 (lite) or 1 (full)
-  minDetectionConfidence: 0.5, // 0-1, higher = more selective
-  minTrackingConfidence: 0.5   // 0-1, higher = more stable
+HandLandmarker.createFromOptions(files, {
+  baseOptions: { modelAssetPath: MODEL_URL, delegate },  // delegate: 'GPU' or 'CPU'
+  runningMode: 'VIDEO',
+  numHands: settingsRef.current.maxHands,                // 1 or 2
 })
 ```
 
-In `src/utils/fingerCounter.js`, adjust thresholds:
-```javascript
-const tipHigher = tip.y < pip.y              // Change threshold
-const pipHigherOrLevel = pip.y <= mcp.y + 0.05  // Tolerance
-```
+`WASM_URL` and `MODEL_URL` at the top of the same file point at the runtime and model. The version in `WASM_URL` must match `@mediapipe/tasks-vision` in `package.json`.
+
+In `src/utils/fingerCounter.js`, the finger thresholds can be adjusted.
 
 ## Deployment
 
@@ -218,6 +223,8 @@ const pipHigherOrLevel = pip.y <= mcp.y + 0.05  // Tolerance
 npm run build
 # Upload dist/ folder
 ```
+
+Hosting must serve over HTTPS for camera access.
 
 ### Docker
 ```dockerfile
@@ -235,5 +242,3 @@ COPY --from=0 /app/dist /usr/share/nginx/html
 2. Allow camera access when prompted
 3. Show your hand to the camera
 4. See finger count update in real-time
-
-Enjoy! 🎉
